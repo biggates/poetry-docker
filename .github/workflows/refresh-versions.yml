@@ -1,0 +1,113 @@
+name: Refresh Versions
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      candidates: ${{ steps.discover.outputs.candidates }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Discover candidate combinations
+        id: discover
+        run: python scripts/refresh_versions.py discover --output candidates.json
+
+      - name: Upload candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidates
+          path: candidates.json
+
+  verify:
+    needs: discover
+    if: needs.discover.outputs.candidates != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.discover.outputs.candidates) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download poetry installer
+        run: wget -q -S -O install.py https://install.python-poetry.org
+
+      - name: Verify docker build
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          build-args: |
+            PYTHON_IMAGE=${{ matrix.python_version }}
+            POETRY_VERSION=${{ matrix.poetry_version }}
+
+      - name: Record build result
+        run: |
+          if [ "${{ steps.build.outcome }}" = "success" ]; then
+            echo '[{"poetry_version": "${{ matrix.poetry_version }}", "python_version": "${{ matrix.python_version }}"}]' > verified-${{ strategy.job-index }}.json
+          else
+            echo '[]' > verified-${{ strategy.job-index }}.json
+          fi
+
+      - name: Upload build result
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ strategy.job-index }}
+          path: verified-${{ strategy.job-index }}.json
+
+  update:
+    needs: [discover, verify]
+    if: always() && needs.discover.outputs.candidates != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Download verified results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: verified-*
+          path: verified
+
+      - name: Apply verified combinations
+        run: python scripts/refresh_versions.py apply --verified-dir verified
+
+      - name: Regenerate workflow and README
+        run: |
+          python scripts/update_workflow.py
+          python scripts/generate_shield_markdown.py
+
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/refresh-versions
+          delete-branch: true
+          title: "chore: refresh supported versions"
+          commit-message: "chore: refresh supported versions"
+          body: |
+            Candidate combinations discovered from PyPI classifiers and official python Docker Hub tags,
+            verified by building the Dockerfile, and merged into versions.json.

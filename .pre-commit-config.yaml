@@ -31,3 +31,8 @@ repos:
         language: system
         always_run: true
         entry: python scripts/update_workflow.py
+      - id: update readme versions
+        name: update readme versions
+        language: system
+        always_run: true
+        entry: python scripts/generate_shield_markdown.py
