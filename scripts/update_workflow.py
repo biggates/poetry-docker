@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# This script generates the docker publish workflow (./.github/workflows/update-versions.yml).
+# This script generates the docker publish workflow (./.github/workflows/docker-publish.yml).
 # This script runs ./versions.json as input.
 # This script should be run from the root of the repository.
 
@@ -69,22 +69,19 @@ WORKFLOW_AFTER = """
 WORKFLOW_MATRIX_TEMPLATE = Template("""
     strategy:
       matrix:
-        python_version: $python_versions
-        poetry_version: $poetry_versions
         include:
-          - poetry_version: "2.4.1"
-            python_version: "3.14-bookworm"
-          - poetry_version: "2.4.1"
-            python_version: "3.14-slim"
-          - poetry_version: "2.3.4"
-            python_version: "3.14-bookworm"
-          - poetry_version: "2.3.4"
-            python_version: "3.14-slim"
-          - poetry_version: "2.2.1"
-            python_version: "3.14-bookworm"
-          - poetry_version: "2.2.1"
-            python_version: "3.14-slim"
+$matrix_include
 """)
+
+
+def _matrix_include(versions):
+    lines = []
+    for poetry_version, python_versions in versions["poetry"].items():
+        for python_version in python_versions:
+            lines.append(f'          - poetry_version: "{poetry_version}"')
+            lines.append(f'            python_version: "{python_version}"')
+    return "\n".join(lines)
+
 
 if __name__ == "__main__":
     with open("versions.json", "r") as f:
@@ -93,8 +90,7 @@ if __name__ == "__main__":
     new_workflow_content = (
         WORKFLOW_BEFORE
         + WORKFLOW_MATRIX_TEMPLATE.substitute(
-            python_versions=json.dumps(versions["python"]),
-            poetry_versions=json.dumps(versions["poetry"]),
+            matrix_include=_matrix_include(versions),
         )
         + WORKFLOW_AFTER
     )
